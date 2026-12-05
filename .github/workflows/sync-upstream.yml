@@ -1,0 +1,64 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Synchronize official TrueNAS MCP
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch official repository
+        run: |
+          git remote add upstream https://github.com/truenas/mcp.git
+          git fetch upstream main
+
+      - name: Check for updates
+        id: check
+        run: |
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "No upstream updates."
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Upstream changes detected."
+            echo "updated=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Merge upstream changes
+        if: steps.check.outputs.updated == 'true'
+        run: |
+          git merge upstream/main --no-edit
+
+      - name: Push updated fork
+        if: steps.check.outputs.updated == 'true'
+        run: |
+          git push origin main
+
+      - name: Summary
+        run: |
+          echo "## TrueNAS MCP synchronization" >> "$GITHUB_STEP_SUMMARY"
+          echo "Upstream: truenas/mcp" >> "$GITHUB_STEP_SUMMARY"
+          echo "Updated: ${{ steps.check.outputs.updated }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Fork commit: $(git rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
