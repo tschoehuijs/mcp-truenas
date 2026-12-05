@@ -1,0 +1,107 @@
+name: Build and Publish TrueNAS MCP
+
+on:
+  workflow_run:
+    workflows:
+      - Sync Upstream
+    types:
+      - completed
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-truenas-mcp
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build TrueNAS MCP
+    runs-on: ubuntu-latest
+
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Enable Corepack
+        run: |
+          corepack enable
+          node --version
+          yarn --version
+
+      - name: Install dependencies
+        run: |
+          yarn install --immutable
+
+      - name: Build TrueNAS MCP
+        run: |
+          yarn build
+
+      - name: Verify compiled server
+        run: |
+          test -f packages/server/dist/cli.js
+          test -d packages/base/dist
+
+          echo "TrueNAS MCP build completed."
+
+      - name: Run type checks
+        run: |
+          yarn typecheck
+
+      - name: Run tests
+        run: |
+          yarn test
+
+      - name: Determine build version
+        id: version
+        run: |
+          SHA=$(git rev-parse --short=12 HEAD)
+
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Package application
+        run: |
+          mkdir -p release
+
+          tar \
+            --exclude=.git \
+            --exclude=.github \
+            --exclude=release \
+            -czf release/truenas-mcp-${{ steps.version.outputs.sha }}.tar.gz \
+            .
+
+          cd release
+          sha256sum *.tar.gz > SHA256SUMS
+
+      - name: Publish downloadable package
+        uses: actions/upload-artifact@v4
+        with:
+          name: truenas-mcp-${{ steps.version.outputs.sha }}
+          path: release/
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Build summary
+        run: |
+          echo "## TrueNAS MCP build" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit: ${{ steps.version.outputs.sha }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Node.js: 22" >> "$GITHUB_STEP_SUMMARY"
+          echo "Build: Successful" >> "$GITHUB_STEP_SUMMARY"
+          echo "Tests: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download the package from this workflow's Artifacts section." >> "$GITHUB_STEP_SUMMARY"
